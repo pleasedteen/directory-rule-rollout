@@ -2,7 +2,7 @@
   "name": "sd-directory",
   "version": "1.0.0",
   "private": true,
-  "description": "本地服务发现目录：多实例分批规则发布、暂停/继续/回退、崩溃恢复（Node.js + TypeScript + SQLite）",
+  "description": "本地服务发现目录：发布端与各实例各自独立 SQLite 文件，动作投递协议下的分批规则发布、暂停/继续/回退、断联自治与崩溃恢复（Node.js + TypeScript + SQLite）",
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.json",

@@ -49,6 +49,14 @@ const envs = ['prod', 'canary'];
 const zones = ['core', 'edge'];
 
 const instances = ['inst-a', 'inst-b', 'inst-c', 'inst-d'];
+
+// 发布端据此向各实例投递动作（每个实例一个独立进程、一个独立 SQLite 文件）
+const instanceUrls: Record<string, string> = {};
+instances.forEach((inst, i) => {
+  instanceUrls[inst] = `http://127.0.0.1:${9100 + i}`;
+});
+writeFileSync(join(outDir, 'instances.json'), JSON.stringify(instanceUrls, null, 2));
+
 for (const inst of instances) {
   const endpoints = Array.from({ length: 40 }, (_, i) => {
     const id = `${inst}-ep-${String(i + 1).padStart(2, '0')}`;
@@ -73,3 +81,4 @@ for (const inst of instances) {
 console.log(`数据已生成到 ${outDir}`);
 console.log(`规则版本: rules-v1.json (${rulesV1.length} 条), rules-v2.json (${rulesV2.length} 条)`);
 console.log(`实例数据: ${instances.map((i) => `endpoints-${i}.json (40 条)`).join(', ')}`);
+console.log(`实例地址: instances.json (${instances.length} 个实例)`);

@@ -92,3 +92,105 @@ export interface ReclassifyStats {
   /** 残留待处理登记数 */
   remaining: number;
 }
+
+// ---------- 拆分架构：实例本地库 + 发布状态库（Hub） ----------
+
+/** 迁移种类：切换到新版本 / 回退到发布前版本 */
+export type TransitionKind = 'switch' | 'rollback';
+
+/**
+ * 发布端（Hub）投递给目标实例的一次版本迁移命令。
+ * 至少一次投递（pull 模型），接收方必须用 key 做幂等：
+ * 同一 key 本地只生效一次，重复投递/崩溃重启后重放都不再改版本、不再入队。
+ */
+export interface TransitionCommand {
+  /** 幂等键：`${releaseId}:${instanceId}:${kind}` */
+  key: string;
+  releaseId: string;
+  instanceId: string;
+  kind: TransitionKind;
+  /** 目标规则版本号 */
+  toVersion: number;
+  /** switch 时随命令携带的完整规则集（实例落盘到本地规则目录） */
+  rules?: GroupRule[];
+  note?: string;
+}
+
+/** 实例本地迁移台账一行：落盘事实 + 待补确认 outbox */
+export interface TransitionRecord {
+  key: string;
+  releaseId: string;
+  instanceId: string;
+  kind: TransitionKind;
+  fromVersion: number;
+  toVersion: number;
+  /** 本地事务提交（真正落盘）的时间 */
+  appliedAt: string;
+  /** 发布状态库确认收到 ack 的时间；null 表示尚未确认（重启后需补确认） */
+  ackedAt: string | null;
+  ackAttempts: number;
+}
+
+/** 实例落盘后发给发布状态库的确认载荷 */
+export interface AckPayload {
+  key: string;
+  releaseId: string;
+  instanceId: string;
+  kind: TransitionKind;
+  fromVersion: number;
+  toVersion: number;
+  appliedAt: string;
+}
+
+/** 发布库中单个实例的切换确认状态 */
+export type SwitchConfirmState = 'pending' | 'available' | 'confirmed';
+/** 发布库中单个实例的回退确认状态 */
+export type RollbackConfirmState = 'none' | 'available' | 'confirmed';
+
+export interface InstanceReleaseInfo {
+  instanceId: string;
+  batchIndex: number;
+  /** 该实例本次发布前各自记录的基准版本（回退目标） */
+  baseVersion: number;
+  switchState: SwitchConfirmState;
+  switchKey: string | null;
+  switchConfirmedAt: string | null;
+  rollbackState: RollbackConfirmState;
+  rollbackKey: string | null;
+  rollbackConfirmedAt: string | null;
+}
+
+/** Hub 批次状态：pending 未放行 / active 已放行待确认 / done 本批全部落盘确认 */
+export type HubBatchState = 'pending' | 'active' | 'done';
+
+export interface HubBatchInfo {
+  index: number;
+  state: HubBatchState;
+  instances: string[];
+}
+
+/** Hub 发布状态（reverting 为回退进行中） */
+export type HubReleaseState = ReleaseState | 'reverting';
+
+export interface HubStatus {
+  id: string;
+  state: HubReleaseState;
+  paused: boolean;
+  baseVersion: number;
+  targetVersion: number;
+  currentBatch: number; // -1 尚未开始
+  totalBatches: number;
+  batches: HubBatchInfo[];
+  instances: InstanceReleaseInfo[];
+  createdAt: string;
+  updatedAt: string;
+  revertedAt: string | null;
+}
+
+export interface HubEvent {
+  id: number;
+  at: string;
+  releaseId: string | null;
+  kind: string;
+  detail: string;
+}

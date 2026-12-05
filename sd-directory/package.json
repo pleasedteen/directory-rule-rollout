@@ -9,6 +9,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "demo": "./run-demo.sh",
     "demo:raw": "tsx src/demo.ts",
+    "demo:standalone": "./run-standalone-demo.sh",
+    "demo:standalone:raw": "tsx src/demo-standalone.ts",
     "seed": "tsx src/seed-data.ts",
     "publisher": "tsx src/cli.ts publisher",
     "instance": "tsx src/cli.ts instance",

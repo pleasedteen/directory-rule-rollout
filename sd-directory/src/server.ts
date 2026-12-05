@@ -1,32 +1,59 @@
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http';
 import { AddressInfo } from 'node:net';
-import { DirectoryDB } from './db.js';
-import type { Labels } from './types.js';
+import type { Endpoint, GroupQueryResult, Labels } from './types.js';
 
 /**
- * 一个目录实例进程。
- * 目录状态全部在共享 SQLite 文件里，进程被强制终止后重启即可继续：
- * 发布进度、暂停状态、已确认的登记/标签/注销都不会丢。
+ * 目录实例进程（共享库 / 独立部署两种模式共用）。
+ * 两种模式的差别只在持久化实现（DirectoryOps）与是否挂载 /admin 处理器；
+ * 目录状态全部在各自的 SQLite 文件里，进程被强制终止后重启即可继续。
  */
+export interface DirectoryOps {
+  register(instanceId: string, input: { id: string; address: string; labels: Labels }): Endpoint;
+  updateLabels(instanceId: string, endpointId: string, labels: Labels): Endpoint;
+  deregister(instanceId: string, endpointId: string): void;
+  queryGroup(instanceId: string, group: string, limit: number): GroupQueryResult;
+  instanceState(instanceId: string): {
+    instanceId: string;
+    activeRuleVersion: number;
+    lastSnapshot: number;
+    activeEndpoints: number;
+  };
+  listEndpoints(instanceId: string): Endpoint[];
+  /** worker 节拍：共享库模式推进发布状态机；独立部署模式消化本实例重归类队列 */
+  tick(): string;
+  close(): void;
+}
+
+/** 独立部署模式的 /admin/* 请求处理器；返回 true 表示已处理 */
+export type AdminHandler = (
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+) => Promise<boolean>;
+
+export function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(body));
+}
+
+export async function readJsonBody(req: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(chunk as Buffer);
+  if (chunks.length === 0) return {};
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+
 export class InstanceServer {
-  readonly db: DirectoryDB;
-  readonly instanceId: string;
   private server: Server | null = null;
   private timer: NodeJS.Timeout | null = null;
   /** worker 挂起标志：只影响本进程的节拍，发布状态仍完全由 SQLite 决定 */
   private workerSuspended = false;
 
-  constructor(instanceId: string, dbPath: string, private readonly tickMs = 200) {
-    this.instanceId = instanceId;
-    this.db = new DirectoryDB(dbPath);
-  }
-
-  private async readJson(req: IncomingMessage): Promise<unknown> {
-    const chunks: Buffer[] = [];
-    for await (const chunk of req) chunks.push(chunk as Buffer);
-    if (chunks.length === 0) return {};
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
-  }
+  constructor(
+    readonly instanceId: string,
+    readonly ops: DirectoryOps,
+    private readonly opts: { tickMs?: number; admin?: AdminHandler } = {},
+  ) {}
 
   start(port = 0): Promise<number> {
     return new Promise((resolve) => {
@@ -35,15 +62,18 @@ export class InstanceServer {
       });
       this.server.listen(port, '127.0.0.1', () => {
         const addr = this.server!.address() as AddressInfo;
-        // 后台 worker：推进发布批次并消化重新归类队列（可被任意重启的进程执行）
-        this.timer = setInterval(() => {
-          if (this.workerSuspended) return;
-          try {
-            this.db.tick();
-          } catch (err) {
-            console.error(`[${this.instanceId}] tick 出错:`, (err as Error).message);
-          }
-        }, this.tickMs);
+        // 后台 worker：推进发布/消化重归类队列（可被任意重启的进程执行）
+        this.timer = setInterval(
+          () => {
+            if (this.workerSuspended) return;
+            try {
+              this.ops.tick();
+            } catch (err) {
+              console.error(`[${this.instanceId}] tick 出错:`, (err as Error).message);
+            }
+          },
+          this.opts.tickMs ?? 200,
+        );
         resolve(addr.port);
       });
     });
@@ -53,77 +83,80 @@ export class InstanceServer {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     this.server?.close();
-    this.db.close();
-  }
-
-  private send(res: ServerResponse, status: number, body: unknown): void {
-    res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify(body));
+    this.ops.close();
   }
 
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     try {
+      if (url.pathname.startsWith('/admin/')) {
+        if (this.opts.admin && (await this.opts.admin(req, res, url))) return;
+        sendJson(res, 404, { ok: false, error: 'not found' });
+        return;
+      }
       if (req.method === 'POST' && url.pathname === '/register') {
-        const body = (await this.readJson(req)) as {
+        const body = (await readJsonBody(req)) as {
           id: string;
           address: string;
           labels?: Labels;
         };
-        const ep = this.db.register(this.instanceId, {
+        const ep = this.ops.register(this.instanceId, {
           id: body.id,
           address: body.address,
           labels: body.labels ?? {},
         });
-        this.send(res, 200, { ok: true, endpoint: ep });
+        sendJson(res, 200, { ok: true, endpoint: ep });
         return;
       }
       if (req.method === 'POST' && url.pathname === '/labels') {
-        const body = (await this.readJson(req)) as { id: string; labels: Labels };
-        const ep = this.db.updateLabels(this.instanceId, body.id, body.labels);
-        this.send(res, 200, { ok: true, endpoint: ep });
+        const body = (await readJsonBody(req)) as { id: string; labels: Labels };
+        const ep = this.ops.updateLabels(this.instanceId, body.id, body.labels);
+        sendJson(res, 200, { ok: true, endpoint: ep });
         return;
       }
       if (req.method === 'POST' && url.pathname === '/deregister') {
-        const body = (await this.readJson(req)) as { id: string };
-        this.db.deregister(this.instanceId, body.id);
-        this.send(res, 200, { ok: true });
+        const body = (await readJsonBody(req)) as { id: string };
+        this.ops.deregister(this.instanceId, body.id);
+        sendJson(res, 200, { ok: true });
         return;
       }
       if (req.method === 'GET' && url.pathname === '/groups') {
         const group = url.searchParams.get('group') ?? 'default';
         const limit = Number(url.searchParams.get('limit') ?? '50');
-        const result = this.db.queryGroup(this.instanceId, group, limit);
-        this.send(res, 200, result);
+        const result = this.ops.queryGroup(this.instanceId, group, limit);
+        sendJson(res, 200, result);
         return;
       }
       if (req.method === 'GET' && url.pathname === '/state') {
-        this.send(res, 200, { ...this.db.instanceState(this.instanceId), workerSuspended: this.workerSuspended });
+        sendJson(res, 200, {
+          ...this.ops.instanceState(this.instanceId),
+          workerSuspended: this.workerSuspended,
+        });
         return;
       }
       if (req.method === 'POST' && url.pathname === '/worker/suspend') {
         this.workerSuspended = true;
-        this.send(res, 200, { ok: true, workerSuspended: true });
+        sendJson(res, 200, { ok: true, workerSuspended: true });
         return;
       }
       if (req.method === 'POST' && url.pathname === '/worker/resume') {
         this.workerSuspended = false;
-        this.send(res, 200, { ok: true, workerSuspended: false });
+        sendJson(res, 200, { ok: true, workerSuspended: false });
         return;
       }
       if (req.method === 'POST' && url.pathname === '/worker/tick') {
         // 确定性的手动单节拍：不依赖定时器，返回本次节拍动作
-        const action = this.db.tick();
-        this.send(res, 200, { ok: true, action });
+        const action = this.ops.tick();
+        sendJson(res, 200, { ok: true, action });
         return;
       }
       if (req.method === 'GET' && url.pathname === '/endpoints') {
-        this.send(res, 200, { endpoints: this.db.listEndpoints(this.instanceId) });
+        sendJson(res, 200, { endpoints: this.ops.listEndpoints(this.instanceId) });
         return;
       }
-      this.send(res, 404, { ok: false, error: 'not found' });
+      sendJson(res, 404, { ok: false, error: 'not found' });
     } catch (err) {
-      this.send(res, 400, { ok: false, error: (err as Error).message });
+      sendJson(res, 400, { ok: false, error: (err as Error).message });
     }
   }
 }

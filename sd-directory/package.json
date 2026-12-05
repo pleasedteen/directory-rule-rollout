@@ -1,0 +1,25 @@
+{
+  "name": "sd-directory",
+  "version": "1.0.0",
+  "private": true,
+  "description": "本地服务发现目录：多实例分批规则发布、暂停/继续/回退、崩溃恢复（Node.js + TypeScript + SQLite）",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "demo": "./run-demo.sh",
+    "demo:raw": "tsx src/demo.ts",
+    "seed": "tsx src/seed-data.ts",
+    "publisher": "tsx src/cli.ts publisher",
+    "instance": "tsx src/cli.ts instance",
+    "demo:data": "tsx src/cli.ts demo-data",
+    "test": "node --import tsx --test src/*.test.ts"
+  },
+  "dependencies": {
+    "tsx": "^4.19.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "typescript": "^5.7.2"
+  }
+}

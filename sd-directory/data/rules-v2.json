@@ -1,0 +1,38 @@
+[
+  {
+    "name": "v2-canary",
+    "match": {
+      "env": "canary"
+    },
+    "group": "canary"
+  },
+  {
+    "name": "v2-edge",
+    "match": {
+      "zone": "edge"
+    },
+    "group": "edge"
+  },
+  {
+    "name": "v2-gpu-eu",
+    "match": {
+      "tier": "gpu",
+      "region": "eu"
+    },
+    "group": "gpu-eu"
+  },
+  {
+    "name": "v2-gpu",
+    "match": {
+      "tier": "gpu"
+    },
+    "group": "gpu-pool"
+  },
+  {
+    "name": "v2-eu",
+    "match": {
+      "region": "eu"
+    },
+    "group": "eu"
+  }
+]

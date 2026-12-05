@@ -1,0 +1,445 @@
+{
+  "instance": "inst-a",
+  "endpoints": [
+    {
+      "id": "inst-a-ep-01",
+      "address": "10.1.0.1:8443",
+      "labels": {
+        "region": "us",
+        "tier": "std",
+        "env": "prod",
+        "zone": "core",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-02",
+      "address": "10.2.0.8:8443",
+      "labels": {
+        "region": "eu",
+        "tier": "gpu",
+        "env": "canary",
+        "zone": "edge",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-03",
+      "address": "10.3.0.15:8443",
+      "labels": {
+        "region": "ap",
+        "tier": "std",
+        "env": "prod",
+        "zone": "core",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-04",
+      "address": "10.4.0.22:8443",
+      "labels": {
+        "region": "us",
+        "tier": "gpu",
+        "env": "canary",
+        "zone": "edge",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-05",
+      "address": "10.5.0.29:8443",
+      "labels": {
+        "region": "eu",
+        "tier": "std",
+        "env": "prod",
+        "zone": "core",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-06",
+      "address": "10.6.0.36:8443",
+      "labels": {
+        "region": "ap",
+        "tier": "gpu",
+        "env": "canary",
+        "zone": "edge",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-07",
+      "address": "10.7.0.43:8443",
+      "labels": {
+        "region": "us",
+        "tier": "std",
+        "env": "prod",
+        "zone": "core",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-08",
+      "address": "10.8.0.50:8443",
+      "labels": {
+        "region": "eu",
+        "tier": "gpu",
+        "env": "canary",
+        "zone": "edge",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-09",
+      "address": "10.9.0.57:8443",
+      "labels": {
+        "region": "ap",
+        "tier": "std",
+        "env": "prod",
+        "zone": "core",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-10",
+      "address": "10.10.0.64:8443",
+      "labels": {
+        "region": "us",
+        "tier": "gpu",
+        "env": "canary",
+        "zone": "edge",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-11",
+      "address": "10.11.0.71:8443",
+      "labels": {
+        "region": "eu",
+        "tier": "std",
+        "env": "prod",
+        "zone": "core",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-12",
+      "address": "10.12.0.78:8443",
+      "labels": {
+        "region": "ap",
+        "tier": "gpu",
+        "env": "canary",
+        "zone": "edge",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-13",
+      "address": "10.13.0.85:8443",
+      "labels": {
+        "region": "us",
+        "tier": "std",
+        "env": "prod",
+        "zone": "core",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-14",
+      "address": "10.14.0.92:8443",
+      "labels": {
+        "region": "eu",
+        "tier": "gpu",
+        "env": "canary",
+        "zone": "edge",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-15",
+      "address": "10.15.0.99:8443",
+      "labels": {
+        "region": "ap",
+        "tier": "std",
+        "env": "prod",
+        "zone": "core",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-16",
+      "address": "10.16.0.106:8443",
+      "labels": {
+        "region": "us",
+        "tier": "gpu",
+        "env": "canary",
+        "zone": "edge",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-17",
+      "address": "10.17.0.113:8443",
+      "labels": {
+        "region": "eu",
+        "tier": "std",
+        "env": "prod",
+        "zone": "core",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-18",
+      "address": "10.18.0.120:8443",
+      "labels": {
+        "region": "ap",
+        "tier": "gpu",
+        "env": "canary",
+        "zone": "edge",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-19",
+      "address": "10.19.0.127:8443",
+      "labels": {
+        "region": "us",
+        "tier": "std",
+        "env": "prod",
+        "zone": "core",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-20",
+      "address": "10.20.0.134:8443",
+      "labels": {
+        "region": "eu",
+        "tier": "gpu",
+        "env": "canary",
+        "zone": "edge",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-21",
+      "address": "10.21.0.141:8443",
+      "labels": {
+        "region": "ap",
+        "tier": "std",
+        "env": "prod",
+        "zone": "core",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-22",
+      "address": "10.22.0.148:8443",
+      "labels": {
+        "region": "us",
+        "tier": "gpu",
+        "env": "canary",
+        "zone": "edge",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-23",
+      "address": "10.23.0.155:8443",
+      "labels": {
+        "region": "eu",
+        "tier": "std",
+        "env": "prod",
+        "zone": "core",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-24",
+      "address": "10.24.0.162:8443",
+      "labels": {
+        "region": "ap",
+        "tier": "gpu",
+        "env": "canary",
+        "zone": "edge",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-25",
+      "address": "10.25.0.169:8443",
+      "labels": {
+        "region": "us",
+        "tier": "std",
+        "env": "prod",
+        "zone": "core",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-26",
+      "address": "10.26.0.176:8443",
+      "labels": {
+        "region": "eu",
+        "tier": "gpu",
+        "env": "canary",
+        "zone": "edge",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-27",
+      "address": "10.27.0.183:8443",
+      "labels": {
+        "region": "ap",
+        "tier": "std",
+        "env": "prod",
+        "zone": "core",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-28",
+      "address": "10.28.0.190:8443",
+      "labels": {
+        "region": "us",
+        "tier": "gpu",
+        "env": "canary",
+        "zone": "edge",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-29",
+      "address": "10.29.0.197:8443",
+      "labels": {
+        "region": "eu",
+        "tier": "std",
+        "env": "prod",
+        "zone": "core",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-30",
+      "address": "10.30.0.204:8443",
+      "labels": {
+        "region": "ap",
+        "tier": "gpu",
+        "env": "canary",
+        "zone": "edge",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-31",
+      "address": "10.31.0.211:8443",
+      "labels": {
+        "region": "us",
+        "tier": "std",
+        "env": "prod",
+        "zone": "core",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-32",
+      "address": "10.32.0.218:8443",
+      "labels": {
+        "region": "eu",
+        "tier": "gpu",
+        "env": "canary",
+        "zone": "edge",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-33",
+      "address": "10.33.0.225:8443",
+      "labels": {
+        "region": "ap",
+        "tier": "std",
+        "env": "prod",
+        "zone": "core",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-34",
+      "address": "10.34.0.232:8443",
+      "labels": {
+        "region": "us",
+        "tier": "gpu",
+        "env": "canary",
+        "zone": "edge",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-35",
+      "address": "10.35.0.239:8443",
+      "labels": {
+        "region": "eu",
+        "tier": "std",
+        "env": "prod",
+        "zone": "core",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-36",
+      "address": "10.36.0.246:8443",
+      "labels": {
+        "region": "ap",
+        "tier": "gpu",
+        "env": "canary",
+        "zone": "edge",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-37",
+      "address": "10.37.0.3:8443",
+      "labels": {
+        "region": "us",
+        "tier": "std",
+        "env": "prod",
+        "zone": "core",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-38",
+      "address": "10.38.0.10:8443",
+      "labels": {
+        "region": "eu",
+        "tier": "gpu",
+        "env": "canary",
+        "zone": "edge",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-39",
+      "address": "10.39.0.17:8443",
+      "labels": {
+        "region": "ap",
+        "tier": "std",
+        "env": "prod",
+        "zone": "core",
+        "instance": "inst-a"
+      }
+    },
+    {
+      "id": "inst-a-ep-40",
+      "address": "10.40.0.24:8443",
+      "labels": {
+        "region": "us",
+        "tier": "gpu",
+        "env": "canary",
+        "zone": "edge",
+        "instance": "inst-a"
+      }
+    }
+  ]
+}

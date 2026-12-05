@@ -1,0 +1,51 @@
+{
+  "note": "两批发布 v2：第一批 inst-a/inst-b，第二批 inst-c/inst-d",
+  "rules": [
+    {
+      "name": "v2-canary",
+      "match": {
+        "env": "canary"
+      },
+      "group": "canary"
+    },
+    {
+      "name": "v2-edge",
+      "match": {
+        "zone": "edge"
+      },
+      "group": "edge"
+    },
+    {
+      "name": "v2-gpu-eu",
+      "match": {
+        "tier": "gpu",
+        "region": "eu"
+      },
+      "group": "gpu-eu"
+    },
+    {
+      "name": "v2-gpu",
+      "match": {
+        "tier": "gpu"
+      },
+      "group": "gpu-pool"
+    },
+    {
+      "name": "v2-eu",
+      "match": {
+        "region": "eu"
+      },
+      "group": "eu"
+    }
+  ],
+  "batches": [
+    [
+      "inst-a",
+      "inst-b"
+    ],
+    [
+      "inst-c",
+      "inst-d"
+    ]
+  ]
+}

@@ -127,7 +127,7 @@ async function waitFor(desc: string, fn: () => boolean, timeoutMs = 15_000): Pro
 }
 
 async function main(): Promise<void> {
-  console.log('本地服务发现目录 — 分批发布 / 暂停 / 回退 / 崩溃恢复 演示');
+  console.log('本地服务发现目录 — 目标实例自确认分批发布 / 暂停收尾 / 回退 / 崩溃恢复 演示');
   console.log(`总时限: 80 秒（安装依赖时间另计），开始于 ${new Date().toISOString()}`);
 
   // ---------- 0. 清理与准备 ----------
@@ -156,6 +156,8 @@ async function main(): Promise<void> {
     console.log(`  ${id} 已启动 pid=${p.pid} port=${p.port}`);
   }
   const portOf = (id: string): number => procs.get(id)!.port;
+  const tickInst = async (id: string): Promise<string> =>
+    (await http<{ action: string }>(portOf(id), '/worker/tick', { method: 'POST' })).action;
 
   // ---------- 3. 灌入本地端点数据（每实例 40 条） ----------
   heading('步骤 3  灌入本地端点数据（每实例 40 条登记）');
@@ -177,8 +179,7 @@ async function main(): Promise<void> {
   check('返回版本为 v1', q1.ruleVersion === 1);
   check('检查条数 ≤ 返回条数 + 32', q1.inspected <= q1.members.length + 32,
     `inspected=${q1.inspected}, returned=${q1.members.length}`);
-  // 用 DB 直连复核：成员与版本确实属于同一时刻的已提交状态
-  // 只读连接：观察者不与实例进程争抢写锁（WAL 下读写互不阻塞）
+  // 只读连接复核：成员与版本属于同一时刻的已提交状态（观察者不与实例争写锁）
   const db = new DirectoryDB(DB_FILE, true);
   const direct = db.queryGroup('inst-a', 'default', LIMIT_QUERY);
   check('HTTP 与 DB 直连同快照结果一致',
@@ -186,55 +187,95 @@ async function main(): Promise<void> {
       direct.members.length === q1.members.length &&
       direct.members.every((m, i) => m.endpointId === q1.members[i]!.endpointId));
 
-  // ---------- 5. 挂起所有 worker，提交 v2 规则与两批名单 ----------
-  heading('步骤 5  挂起各实例 worker 后，发布端提交 v2 规则与分批名单（2 批 × 2 实例）');
+  // ---------- 5. 挂起所有 worker，提交 v2 与两批名单，立即暂停 ----------
+  heading('步骤 5  挂起各实例 worker 后，发布端提交 v2 规则与分批名单（2 批 × 2 实例）并暂停');
   for (const id of INSTANCES) {
     await http(portOf(id), '/worker/suspend', { method: 'POST' });
   }
   const rel = publisher(['release', join(DATA, 'release-v2.json')]);
   const releaseId: string = rel.releaseId;
-  console.log(`  发布 ${releaseId} 已创建，目标版本 v${rel.targetVersion}（worker 挂起中，尚无实例切换）`);
-  check('挂起期间没有任何实例切换版本',
+  console.log(`  发布 ${releaseId}（round=${rel.roundSeq}）已创建，目标版本 v${rel.targetVersion}`);
+  check('创建后尚无实例切换版本',
     INSTANCES.every((id) => db.instanceState(id).activeRuleVersion === 1));
   publisher(['pause']);
   check('发布创建后可立即暂停，暂停态持久化',
     (publisher(['status']).status as ReleaseStatus).paused === true);
 
-  // ---------- 6. 全程 worker 挂起，用确定性手动节拍验证暂停语义 ----------
-  heading('步骤 6  手动节拍：暂停态 tick 不激活实例；恢复后一次 tick 仅激活 inst-a，再暂停');
-  // 暂停态下手动 tick：只允许收尾，不允许激活（当前无已切换实例，应空转）
-  const tickPaused = await http<{ ok: boolean; action: string }>(portOf('inst-a'), '/worker/tick', { method: 'POST' });
-  check('暂停态手动 tick 不激活任何实例', tickPaused.action === 'paused', `action=${tickPaused.action}`);
-  check('暂停态下所有实例仍停留在 v1',
-    INSTANCES.every((id) => db.instanceState(id).activeRuleVersion === 1));
+  // ---------- 6. 暂停闸门：控制端不放行；实例自己的节拍也没有可确认派发 ----------
+  heading('步骤 6  暂停态：控制端 tick 不放行批次；实例 tick 空转，无任何版本切换');
+  const ctrlPaused = publisher(['tick']);
+  check('暂停态控制端节拍返回 paused（第一批都不放行）',
+    ctrlPaused.actions?.[0] === 'paused', `actions=${JSON.stringify(ctrlPaused.actions)}`);
+  const tickIdleA = await tickInst('inst-a');
+  check('暂停且未放行时 inst-a 自确认节拍为空转 idle', tickIdleA === 'idle', `action=${tickIdleA}`);
+  check('暂停态下所有实例仍停留在 v1、批次仍 pending',
+    INSTANCES.every((id) => db.instanceState(id).activeRuleVersion === 1) &&
+    db.releaseStatus(releaseId)!.batches.every((b) => b.state === 'pending'));
 
-  // 恢复发布，但所有定时器 worker 仍挂起；只对 inst-a 手动 tick 一次，确定性地只激活它
+  // ---------- 7. 恢复后控制端只“放行”第一批，不代任何实例切换 ----------
+  heading('步骤 7  恢复发布；控制端一个节拍放行第一批（a/b 派发栅栏令牌），但不写实例版本');
   publisher(['resume']);
-  const tickA = await http<{ ok: boolean; action: string }>(portOf('inst-a'), '/worker/tick', { method: 'POST' });
-  check('一次手动节拍激活 inst-a', tickA.action === 'activated:inst-a', `action=${tickA.action}`);
-  check('inst-a 实际启用 v2', db.instanceState('inst-a').activeRuleVersion === 2);
-  publisher(['pause']);
-  // 暂停态再 tick：当前批已切换的 inst-a 只能收尾，inst-b/后续批次不会被激活
-  const drainTick = await http<{ ok: boolean; action: string }>(portOf('inst-a'), '/worker/tick', { method: 'POST' });
-  check('暂停态 tick 仅做收尾（paused-drain 或 paused）',
-    drainTick.action.startsWith('paused'), `action=${drainTick.action}`);
-  const tickB = await http<{ ok: boolean; action: string }>(portOf('inst-b'), '/worker/tick', { method: 'POST' });
-  check('暂停态 inst-b 的 tick 不激活自己', tickB.action === 'paused', `action=${tickB.action}`);
-  console.log('  inst-a 已启用 v2，发布再次暂停（所有定时器 worker 仍挂起）');
-  check('暂停后同批 inst-b 仍停留在 v1（后续实例不启动）',
-    db.instanceState('inst-b').activeRuleVersion === 1);
-  check('暂停后第二批 inst-c/inst-d 仍停留在 v1（后续批次不启动）',
-    db.instanceState('inst-c').activeRuleVersion === 1 &&
-      db.instanceState('inst-d').activeRuleVersion === 1);
-  // 暂停期间当前批已切换实例的队列仍可收尾：再手动 tick 一次 inst-a（暂停态只收尾）
-  await http(portOf('inst-a'), '/worker/tick', { method: 'POST' });
-  const drainedWhilePaused = db.workLogged(releaseId, 'inst-a', 'switch');
-  console.log(`  暂停期间 inst-a 收尾重新归类 ${drainedWhilePaused} 条（上限 32）`);
-  check('暂停期间当前批可收尾（switch 记录 > 0 且 ≤ 32）',
-    drainedWhilePaused > 0 && drainedWhilePaused <= 32);
+  const dispatched = publisher(['tick']);
+  check('控制端节拍放行第一批 released:batch0',
+    dispatched.actions?.[0] === 'released:batch0', `actions=${JSON.stringify(dispatched.actions)}`);
+  const stDispatch = db.releaseStatus(releaseId)!;
+  const b0 = stDispatch.batches[0]!;
+  check('第一批 a/b 均为 dispatched 且各有派发令牌',
+    b0.instances.every((i) => i.state === 'dispatched' && !!i.assignmentToken),
+    b0.instances.map((i) => `${i.instanceId}:${i.state}`).join(','));
+  check('放行不等于切换：4 个实例版本仍全是 v1，确认表为空（发布端未代确认）',
+    INSTANCES.every((id) => db.instanceState(id).activeRuleVersion === 1) &&
+    db.listConfirmations(releaseId).length === 0);
 
-  // ---------- 7. 暂停期内的目录变更，回退后仍须有效 ----------
-  heading('步骤 7  暂停期间在 inst-a 上做登记 / 标签更新 / 注销');
+  // ---------- 8. 目标实例自己确认：只有 inst-a 的进程能确认 inst-a ----------
+  heading('步骤 8  inst-a 用自己的 worker 节拍确认实际生效 v2；重复节拍幂等，不能代 inst-b 确认');
+  const tickA = await tickInst('inst-a');
+  check('inst-a 自确认动作 confirmed:<release>@v2',
+    tickA.startsWith(`confirmed:${releaseId}@v2`), `action=${tickA}`);
+  check('inst-a 实际启用 v2，确认审计 confirmed_by=inst-a',
+    db.instanceState('inst-a').activeRuleVersion === 2 &&
+    db.listConfirmations(releaseId).some(
+      (c) => c.instanceId === 'inst-a' && c.confirmedBy === 'inst-a' && c.targetVersion === 2));
+  const tickA2 = await tickInst('inst-a');
+  check('inst-a 重复节拍识别已确认进度（confirmed-idle），确认仍只有 1 条',
+    tickA2 === 'confirmed-idle' || tickA2.startsWith('confirmed-idle|'), `action=${tickA2}`);
+  check('inst-a 的节拍没有代 inst-b 确认：inst-b 仍 dispatched/v1',
+    db.instanceState('inst-b').activeRuleVersion === 1 &&
+    b0.instances.length === 2 &&
+    db.releaseStatus(releaseId)!.batches[0]!.instances
+      .find((i) => i.instanceId === 'inst-b')!.state === 'dispatched' &&
+    db.listConfirmations(releaseId).length === 1);
+
+  // ---------- 9. 再次暂停：已放行第一批的 a/b 仍可自行确认收尾，第二批被闸门挡住 ----------
+  heading('步骤 9  再次暂停：inst-b 在暂停中自行确认收尾；控制端收尾第一批但不放行第二批');
+  publisher(['pause']);
+  const drainA = await tickInst('inst-a');
+  console.log(`  暂停中 inst-a 收尾节拍: ${drainA}`);
+  const tickB = await tickInst('inst-b');
+  check('暂停不阻止已放行的 inst-b 自行确认 v2',
+    tickB.startsWith(`confirmed:${releaseId}@v2`) &&
+    db.instanceState('inst-b').activeRuleVersion === 2, `action=${tickB}`);
+  check('暂停期间当前批 switch 重新归类照常收尾（a/b 各 32 条硬上限）',
+    db.workLogged(releaseId, 'inst-a', 'switch') === 32 &&
+    db.workLogged(releaseId, 'inst-b', 'switch') === 32,
+    `a=${db.workLogged(releaseId, 'inst-a', 'switch')}, b=${db.workLogged(releaseId, 'inst-b', 'switch')}`);
+  const closeWhilePaused = publisher(['tick']);
+  check('本批确认齐全后暂停态仍收尾第一批（batch-done-paused:0）',
+    closeWhilePaused.actions?.[0] === 'batch-done-paused:0',
+    `actions=${JSON.stringify(closeWhilePaused.actions)}`);
+  const stPaused = db.releaseStatus(releaseId)!;
+  console.log('  批次时间戳（持久化证据）:');
+  for (const s of db.batchTimestamps(releaseId)) {
+    console.log(`    批次${s.batchIndex}: state=${s.state}, activated=${s.activatedAt}, done=${s.doneAt}`);
+  }
+  check('第一批 done 且有 done_at；第二批仍 pending，inst-c/d 保持 v1',
+    stPaused.batches[0]!.state === 'done' && stPaused.batches[0]!.doneAt !== null &&
+    stPaused.batches[1]!.state === 'pending' &&
+    db.instanceState('inst-c').activeRuleVersion === 1 &&
+    db.instanceState('inst-d').activeRuleVersion === 1);
+
+  // ---------- 10. 暂停期内的目录变更，回退后仍须有效 ----------
+  heading('步骤 10  暂停期间在 inst-a 上做登记 / 标签更新 / 注销');
   await http(portOf('inst-a'), '/register', {
     method: 'POST',
     body: { id: 'pause-ep', address: '10.99.0.1:9000', labels: { env: 'canary', zone: 'edge' } },
@@ -246,39 +287,34 @@ async function main(): Promise<void> {
   await http(portOf('inst-a'), '/deregister', { method: 'POST', body: { id: 'inst-a-ep-02' } });
   console.log('  已登记 pause-ep、更新 inst-a-ep-01 标签、注销 inst-a-ep-02');
 
-  // ---------- 8. 强杀 inst-b 后重启，暂停状态保留，恢复发布 ----------
-  heading('步骤 8  强杀 inst-b（SIGKILL）后以同一数据文件重启：暂停状态与已确认变更保留');
-  const bProc = procs.get('inst-b')!;
-  const bPort = bProc.port;
-  killHard(bProc);
-  await waitExit(bProc);
-  console.log(`  inst-b(pid=${bProc.pid}) 已被 SIGKILL`);
-  const bRestarted = await startInstance('inst-b', bPort);
-  procs.set('inst-b', bRestarted);
-  await http(bRestarted.port, '/worker/suspend', { method: 'POST' });
-  console.log(`  inst-b 重启完成 pid=${bRestarted.pid}，状态从 SQLite 恢复，worker 已挂起`);
-  await delay(500);
-  check('重启后 inst-b 仍在 v1（暂停状态保留，未被激活）',
-    db.instanceState('inst-b').activeRuleVersion === 1);
+  // ---------- 11. 强杀未放行的 inst-c 后重启：暂停与 pending 栅栏保留 ----------
+  heading('步骤 11  强杀 inst-c（SIGKILL）后以同一数据文件重启：暂停态与批次栅栏保留');
+  const cProc = procs.get('inst-c')!;
+  const cPort = cProc.port;
+  killHard(cProc);
+  await waitExit(cProc);
+  console.log(`  inst-c(pid=${cProc.pid}) 已被 SIGKILL`);
+  const cRestarted = await startInstance('inst-c', cPort);
+  procs.set('inst-c', cRestarted);
+  await http(cRestarted.port, '/worker/suspend', { method: 'POST' });
+  console.log(`  inst-c 重启完成 pid=${cRestarted.pid}，状态从 SQLite 恢复，worker 已挂起`);
+  await delay(400);
+  check('重启后 inst-c 仍在 v1 且第二批仍 pending（暂停态保留、未被放行）',
+    db.instanceState('inst-c').activeRuleVersion === 1 &&
+    db.releaseStatus(releaseId)!.batches[1]!.instances[0]!.state === 'pending');
   publisher(['resume']);
   console.log('  发布已继续');
 
-  // ---------- 9. 分批栅栏：确定性手动节拍推进，再用真实定时器 worker 复核 ----------
-  heading('步骤 9  手动节拍推进发布：批次栅栏 + 发布端重启恢复');
-  // 所有定时器 worker 保持挂起，用显式 tick 确定性推进直到完成
-  const tickInst = async (id: string): Promise<string> =>
-    (await http<{ action: string }>(portOf(id), '/worker/tick', { method: 'POST' })).action;
+  // ---------- 12. 确定性推进：实例只自确认，控制端 tick 管栅栏；再验证自动 worker ----------
+  heading('步骤 12  手动节拍推进发布：实例自确认 + 控制端批次栅栏 + 发布端连接重开恢复');
   let guard = 0;
-  while (db.releaseStatus(releaseId)!.state !== 'complete' && guard < 50) {
-    for (const id of INSTANCES) await tickInst(id);
+  while (db.releaseStatus(releaseId)!.state !== 'complete' && guard < 60) {
+    for (const id of INSTANCES) await tickInst(id); // 每个实例只确认自己
+    publisher(['tick']); // 控制端：收尾齐整批次 / 放行下一批 / 完成
     guard++;
   }
   check('手动节拍下发布推进到完成', db.releaseStatus(releaseId)!.state === 'complete');
   const stamps = db.batchTimestamps(releaseId);
-  console.log('  批次时间戳（持久化证据）:');
-  for (const s of stamps) {
-    console.log(`    批次${s.batchIndex}: state=${s.state}, activated=${s.activatedAt}, done=${s.doneAt}`);
-  }
   check('第一批激活早于其收尾，第二批激活不早于第一批收尾',
     stamps.length === 2 &&
       stamps[0]!.activatedAt !== null && stamps[0]!.doneAt !== null &&
@@ -286,7 +322,7 @@ async function main(): Promise<void> {
       stamps[0]!.activatedAt! < stamps[0]!.doneAt! &&
       stamps[0]!.doneAt! <= stamps[1]!.activatedAt!);
   // “发布端被强制终止并重启”：发布端每次命令都是独立进程、状态全在 SQLite；
-  // 这里显式以独立连接重开一次，验证重启后能读到完整发布状态
+  // 这里显式以独立读写连接重开一次，验证重启后能读到完整发布状态
   {
     const restarted = new DirectoryDB(DB_FILE);
     const s = restarted.releaseStatus(releaseId)!;
@@ -297,18 +333,23 @@ async function main(): Promise<void> {
   check('发布完成，4 个实例全部 v2',
     stComplete.state === 'complete' &&
       INSTANCES.every((id) => db.instanceState(id).activeRuleVersion === 2));
-  console.log('  发布完成：所有实例规则版本 v2（手动节拍）');
+  const confs = db.listConfirmations(releaseId);
+  check('4 条自确认全部由目标实例本人写入（发布端/其他实例无法代确认）',
+    confs.length === 4 &&
+      confs.every((c) => c.confirmedBy === c.instanceId) &&
+      INSTANCES.every((id) => confs.some((c) => c.instanceId === id && c.targetVersion === 2)));
+  console.log('  发布完成：所有实例规则版本 v2，且每条确认都来自实例自己');
   // 恢复真实定时器 worker，确认自动节拍模式在已完成发布上空转、不改状态
   for (const id of INSTANCES) await http(portOf(id), '/worker/resume', { method: 'POST' });
   await delay(500);
   check('真实定时器 worker 模式下状态保持 complete',
     db.releaseStatus(releaseId)!.state === 'complete' &&
       INSTANCES.every((id) => db.instanceState(id).activeRuleVersion === 2));
-  // 复核后重新挂起，使回退段的 initial-drain 保持确定性（步骤 13 再让重启进程自动驱动）
+  // 复核后重新挂起，使回退段的 initial-drain 保持确定性（步骤 14 再让重启进程自动驱动）
   for (const id of INSTANCES) await http(portOf(id), '/worker/suspend', { method: 'POST' });
 
-  // ---------- 10. 完成后的查询 ----------
-  heading('步骤 10  发布完成后查询 inst-c 的 canary 组');
+  // ---------- 13. 完成后的查询 ----------
+  heading('步骤 13  发布完成后查询 inst-c 的 canary 组');
   const q2 = await http<GroupQueryResult>(portOf('inst-c'), '/groups?group=canary&limit=8');
   console.log(`  canary 成员 ${q2.members.length} 条，版本 v${q2.ruleVersion}，快照 #${q2.snapshot}，检查 ${q2.inspected} 条`);
   check('查询版本为 v2 且检查条数 ≤ 返回 + 32',
@@ -322,9 +363,8 @@ async function main(): Promise<void> {
   console.log(`  空组 no-such-group：返回 ${qEmpty.members.length} 条，检查 ${qEmpty.inspected} 条（预算 = 0 + 32）`);
   check('空组查询恰好检查 32 条后停止', qEmpty.inspected === 32 && qEmpty.members.length === 0);
 
-  // ---------- 11. 回退（模拟发布端处理到一半被强杀，留下残留队列） ----------
-  heading('步骤 11  回退到发布前规则 v1；挂起 worker 后每实例先只处理 10 条，模拟发布端中途被强杀');
-  // 挂起所有定时器 worker，保证回退命令的 initial-drain=10 不被并发节拍提前补足
+  // ---------- 14. 回退（模拟发布端处理到一半被强杀，留下残留队列） ----------
+  heading('步骤 14  回退到发布前规则 v1；挂起 worker 后每实例先只处理 10 条，模拟发布端中途被强杀');
   for (const id of INSTANCES) await http(portOf(id), '/worker/suspend', { method: 'POST' });
   const rb = publisher(['rollback', '--initial-drain=10']);
   check('回退后发布状态为 reverted', rb.status.state === 'reverted');
@@ -332,12 +372,12 @@ async function main(): Promise<void> {
     INSTANCES.every((id) => db.instanceState(id).activeRuleVersion === 1));
   for (const id of INSTANCES) {
     const n = db.workLogged(releaseId, id, 'rollback');
-    console.log(`  ${id}: 回退已重新归类 ${n} 条，剩余队列待 worker 消化（最终上限 32）`);
+    console.log(`  ${id}: 回退已重新归类 ${n} 条，剩余队列待实例 worker 消化（最终上限 32）`);
     check(`${id} 回退首批处理为 10 条`, n === 10, `actual=${n}`);
   }
 
-  // ---------- 12. 回退后目录变更仍然有效 ----------
-  heading('步骤 12  验证回退后期间确认的登记/标签/注销继续有效');
+  // ---------- 15. 回退后目录变更仍然有效 ----------
+  heading('步骤 15  验证回退后期间确认的登记/标签/注销继续有效');
   const epsA = db.listEndpoints('inst-a');
   check('暂停期登记的 pause-ep 仍然存在且活动',
     epsA.some((e) => e.id === 'pause-ep' && e.deregisteredAt === null));
@@ -350,9 +390,8 @@ async function main(): Promise<void> {
   check('回退后查询仍满足检查条数预算', q3.inspected <= q3.members.length + 32,
     `inspected=${q3.inspected}, returned=${q3.members.length}`);
 
-  // ---------- 13. 强杀 inst-d 后重启，残留回退队列跨进程继续消化且不超 32 ----------
-  heading('步骤 13  强杀 inst-d 后重启：残留回退队列由新进程接着消化，硬上限 32');
-  // 此时所有定时器 worker 挂起，回退命令的 initial-drain=10 未被并发节拍补足
+  // ---------- 16. 强杀 inst-d 后重启，残留回退队列跨进程继续消化且不超 32 ----------
+  heading('步骤 16  强杀 inst-d 后重启：残留回退队列由新进程接着消化，硬上限 32');
   const before = db.workLogged(releaseId, 'inst-d', 'rollback');
   check('强杀前 inst-d 确实存在残留回退队列', before === 10, `before=${before}`);
   const dProc = procs.get('inst-d')!;
@@ -365,10 +404,10 @@ async function main(): Promise<void> {
     () => db.workLogged(releaseId, 'inst-d', 'rollback') === 32, 10_000);
   const after = db.workLogged(releaseId, 'inst-d', 'rollback');
   check('重启后残留队列由新进程继续消化且不超 32', after === 32, `before=${before}, after=${after}`);
-  // 其余实例用手动节拍确定性收尾（回退态下任一拍都会消化全部实例的队列，32 条硬上限不变）
+  // 其余实例用各自的确定性节拍收尾（每个实例只消化自己的队列，32 条硬上限不变）
   let drainGuard = 0;
   while (!INSTANCES.every((id) => db.workLogged(releaseId, id, 'rollback') === 32) && drainGuard < 20) {
-    await http(portOf('inst-a'), '/worker/tick', { method: 'POST' });
+    for (const id of INSTANCES) await tickInst(id);
     drainGuard++;
   }
   for (const id of INSTANCES) {
@@ -384,9 +423,11 @@ async function main(): Promise<void> {
   const totalMs = Date.now() - startedAt;
   const db2 = new DirectoryDB(DB_FILE, true);
   const status = db2.releaseStatus(releaseId)!;
-  console.log('  每实例回退额外重新归类登记数:');
+  console.log('  每实例 switch/rollback 重新归类登记数与自确认:');
   for (const id of INSTANCES) {
-    console.log(`    - ${id}: switch=${db2.workLogged(releaseId, id, 'switch')}, rollback=${db2.workLogged(releaseId, id, 'rollback')}`);
+    console.log(`    - ${id}: switch=${db2.workLogged(releaseId, id, 'switch')}, ` +
+      `rollback=${db2.workLogged(releaseId, id, 'rollback')}, ` +
+      `confirmBy=${db2.listConfirmations(releaseId).filter((c) => c.instanceId === id).map((c) => c.confirmedBy).join('|') || '-'}`);
   }
   console.log(`  发布最终状态: ${status.state}（paused=${status.paused}），各实例规则版本:`,
     INSTANCES.map((id) => `${id}=v${db2.instanceState(id).activeRuleVersion}`).join(', '));

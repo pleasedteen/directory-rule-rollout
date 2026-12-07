@@ -35,36 +35,92 @@ export interface Endpoint {
   deregisteredAt: string | null;
 }
 
-/** 实例上的发布批次状态 */
-export type InstanceBatchState =
-  | 'pending' // 尚未轮到该批次
-  | 'active' // 批次进行中，等待本实例切换
-  | 'switched' // 本实例已切换到目标版本
-  | 'reverted'; // 回退完成，本实例已恢复发布前版本
+/**
+ * 批次状态（控制端栅栏视角）：
+ * pending 尚未放行；released 已放行、目标实例正在自行确认；done 本批确认齐全并收尾。
+ */
+export type BatchState = 'pending' | 'released' | 'done';
+
+/**
+ * 实例在一次发布中的切换记录状态：
+ * - pending：所属批次尚未放行
+ * - dispatched：批次已放行，派发了栅栏令牌，等待【目标实例自己】确认实际生效版本
+ * - confirmed：目标实例已提交自确认（唯一可信的放行依据）
+ * - reverted：回退完成，本实例已恢复发布前版本
+ * - switched：旧库遗留状态（仅存在于已结束的旧发布中，只读展示）
+ */
+export type InstanceReleaseState =
+  | 'pending'
+  | 'dispatched'
+  | 'confirmed'
+  | 'reverted'
+  | 'switched';
 
 /** 发布整体状态 */
 export type ReleaseState =
   | 'running' // 发布进行中（可能处于暂停态）
-  | 'complete' // 全部批次切换完成
+  | 'complete' // 全部批次确认完成
   | 'reverted'; // 已回退
+
+export interface InstanceReleaseInfo {
+  instanceId: string;
+  state: InstanceReleaseState | string;
+  baseVersion: number;
+  /** 目标实例自确认时记录的实际生效版本 */
+  confirmedVersion: number | null;
+  confirmedAt: string | null;
+  /** 本次派发的栅栏令牌（每轮唯一，迟到操作必须原样携带才可能被接受） */
+  assignmentToken: string | null;
+  /** 是否为旧库升级迁移出来的进行中记录（必须重新经对应实例确认） */
+  legacy: boolean;
+}
 
 export interface BatchInfo {
   index: number;
-  instances: string[];
-  state: InstanceBatchState;
+  state: BatchState | string;
+  activatedAt: string | null;
+  doneAt: string | null;
+  instances: InstanceReleaseInfo[];
 }
 
 export interface ReleaseStatus {
   id: string;
+  /** 单调递增的发布轮次序号：即使 created_at 相同也能区分两轮 */
+  roundSeq: number;
+  /** 本轮发布的全局栅栏令牌 */
+  fenceToken: string;
   state: ReleaseState;
   paused: boolean;
   baseVersion: number;
   targetVersion: number;
   totalBatches: number;
   currentBatch: number; // -1 表示尚未开始
-  batches: BatchInfo[];
   createdAt: string;
   updatedAt: string;
+  batches: BatchInfo[];
+}
+
+/** 实例自确认提交结果 */
+export interface ConfirmResult {
+  status: 'confirmed' | 'already-confirmed' | 'no-assignment' | 'rejected';
+  instanceId: string;
+  releaseId?: string;
+  /** 确认后该实例实际生效的规则版本 */
+  version?: number;
+  /** 确认事务内切换前读到的版本（正常新切换为 base，旧库遗留可能已是 target） */
+  previousVersion?: number;
+  reason?: string;
+}
+
+/** 实例自确认审计记录 */
+export interface InstanceConfirmation {
+  releaseId: string;
+  instanceId: string;
+  fenceToken: string;
+  observedVersion: number;
+  targetVersion: number;
+  confirmedBy: string;
+  at: string;
 }
 
 /** 单组查询结果中的成员 */

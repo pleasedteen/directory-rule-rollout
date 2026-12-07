@@ -26,15 +26,43 @@ function print(obj: unknown): void {
 async function runInstance(): Promise<void> {
   const instanceId = option('instance');
   const port = Number(option('port') ?? 0);
+  const tickMs = Number(option('tick-ms') ?? 200);
   if (!instanceId) throw new Error('缺少 --instance=<实例ID>');
   const dbPath = dbPathFromArg();
   mkdirSync(dirname(dbPath), { recursive: true });
-  const server = new InstanceServer(instanceId, dbPath);
+  const server = new InstanceServer(instanceId, dbPath, tickMs);
   const actualPort = await server.start(port);
   console.log(`INSTANCE_READY ${instanceId} ${actualPort}`);
   const shutdown = (): void => server.stop();
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);
+}
+
+/**
+ * 控制端常驻节拍进程：只跑批次栅栏（放行/收尾/暂停闸门）。
+ * 实例自确认由各实例进程自己完成；控制端离线（本进程被强杀）不影响已放行批次收尾。
+ */
+async function runController(): Promise<void> {
+  const dbPath = dbPathFromArg();
+  mkdirSync(dirname(dbPath), { recursive: true });
+  const db = new DirectoryDB(dbPath);
+  const interval = Number(option('interval') ?? 200);
+  console.log(`CONTROLLER_READY interval=${interval}ms db=${dbPath}`);
+  const timer = setInterval(() => {
+    try {
+      const action = db.tick();
+      if (process.env.SD_CONTROLLER_VERBOSE === '1') console.log(`[controller] ${action}`);
+    } catch (err) {
+      console.error('[controller] tick 出错:', (err as Error).message);
+    }
+  }, interval);
+  const stop = (): void => {
+    clearInterval(timer);
+    db.close();
+    process.exit(0);
+  };
+  process.on('SIGTERM', stop);
+  process.on('SIGINT', stop);
 }
 
 function runPublisher(): void {
@@ -97,6 +125,13 @@ function runPublisher(): void {
         });
         break;
       }
+      case 'confirmations': {
+        // 查看目标实例自确认审计：每条确认的 confirmed_by 必须等于实例自己
+        const releaseId = option('release') ?? db.latestRelease()?.release_id;
+        if (!releaseId) throw new Error('没有发布记录');
+        print({ ok: true, releaseId, confirmations: db.listConfirmations(releaseId) });
+        break;
+      }
       default:
         throw new Error(`未知 publisher 命令: ${cmd ?? ''}`);
     }
@@ -132,11 +167,13 @@ function runDemoData(): void {
 const role = process.argv[2];
 if (role === 'instance') {
   await runInstance();
+} else if (role === 'controller') {
+  await runController();
 } else if (role === 'publisher') {
   runPublisher();
 } else if (role === 'demo-data') {
   runDemoData();
 } else {
-  console.error('用法: cli.ts <instance|publisher|demo-data> ...');
+  console.error('用法: cli.ts <instance|controller|publisher|demo-data> ...');
   process.exit(2);
 }
